@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+<nav class="daynav">
+  <a class="btn" href="/?day={{ prev_day }}" aria-label="Previous day">&larr;</a>
+  <form method="get" action="/" class="daypicker">
+    <input type="date" name="day" value="{{ day }}" onchange="this.form.submit()">
+  </form>
+  <a class="btn" href="/?day={{ next_day }}" aria-label="Next day">&rarr;</a>
+  {% if day != today %}<a class="btn" href="/">Today</a>{% endif %}
+</nav>
+
+<h1>{{ "Today" if day == today else day.strftime("%A, %B %-d") }}</h1>
+
+{% if not cards %}
+  <p class="muted">No modules installed. Add a folder under <code>app/modules/</code>.</p>
+{% endif %}
+
+<div class="grid">
+  {% for card in cards %}
+  <section class="card" id="card-{{ card.module.slug }}">
+    <h2>{{ card.module.name }}</h2>
+    {% if card.error %}
+      <p class="error">{{ card.error }}</p>
+    {% else %}
+      {{ card.html }}
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

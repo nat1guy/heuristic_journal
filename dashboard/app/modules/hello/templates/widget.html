@@ -1,0 +1,11 @@
+<div id="widget-hello">
+  <p class="headline">{{ summary.headline }}</p>
+  {% if summary.notes %}
+  <ul class="notes">{% for n in summary.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  {% endif %}
+  <form class="inline" hx-post="/m/hello/add" hx-target="#widget-hello" hx-swap="outerHTML">
+    <input type="hidden" name="day" value="{{ day }}">
+    <input type="text" name="text" placeholder="Quick note…" required autocomplete="off">
+    <button type="submit">Add</button>
+  </form>
+</div>

@@ -1,0 +1,3 @@
+[lint]
+# FastAPI idiom: Depends()/Form() in argument defaults
+ignore = ["B008"]
