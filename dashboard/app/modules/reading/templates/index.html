@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Reading{% endblock %}
+{% block content %}
+<h1>Reading</h1>
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+
+<nav class="tabs">
+  {% for key, label in views.items() %}
+  <a class="tab{% if key == view %} active{% endif %}" href="/m/reading/?view={{ key }}">{{ label }} <span class="muted">{{ counts[key] }}</span></a>
+  {% endfor %}
+</nav>
+
+{% if all_tags %}
+<p class="chips">
+  <a class="chip{% if not tag %} active{% endif %}" href="/m/reading/?view={{ view }}">all</a>
+  {% for name, n in all_tags %}
+  <a class="chip{% if name == tag %} active{% endif %}" href="/m/reading/?view={{ view }}&tag={{ name|urlencode }}">{{ name }} ({{ n }})</a>
+  {% endfor %}
+</p>
+{% endif %}
+
+{% if not items %}
+  <p class="muted">Nothing here{% if tag %} with the tag &ldquo;{{ tag }}&rdquo;{% endif %} yet.</p>
+{% endif %}
+
+<ul class="list">
+  {% for it in items %}
+  {% set st = stats.get(it.id) %}
+  <li class="card">
+    <div class="row">
+      <a class="title" href="/m/reading/item/{{ it.id }}">{{ it.title }}</a>
+      {% if it.author %}<span class="muted">{{ it.author }}</span>{% endif %}
+    </div>
+    <div class="muted small">
+      {% if it.kind == "book" and it.total_pages and st %}
+        {{ "%g"|format(st.pages) }} / {{ it.total_pages }} pp
+      {% elif st %}
+        {{ "%g"|format(st.pages) }} pp{% if it.kind == "article" %} equiv.{% endif %}
+      {% endif %}
+      {% if it.finished_day %} &middot; finished {{ it.finished_day }}
+      {% elif st and st.last %} &middot; last read {{ st.last }}{% endif %}
+    </div>
+    {% if tags[it.id] %}
+    <p class="chips">{% for t in tags[it.id] %}<a class="chip" href="/m/reading/?view={{ view }}&tag={{ t|urlencode }}">{{ t }}</a>{% endfor %}</p>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+
+{% if view == "articles" %}
+<details class="card" open>
+  <summary><strong>Log an article</strong></summary>
+  <form method="post" action="/m/reading/articles" class="stack">
+    <input type="text" name="title" placeholder="Title" required>
+    <input type="url" name="url" placeholder="Link (optional)">
+    <div class="formgrid">
+      <input type="number" name="words" min="1" placeholder="Words">
+      <input type="number" name="minutes" min="1" placeholder="Minutes">
+      <input type="number" name="pages" min="1" placeholder="Pages">
+    </div>
+    <p class="muted small">Give any one. Pages count as-is; words &divide; 300 and minutes &divide; 2 become page-equivalents.</p>
+    <input type="date" name="day" value="{{ today }}">
+    <input type="text" name="tags" placeholder="Tags, comma separated">
+    <button type="submit">Log article</button>
+  </form>
+</details>
+{% else %}
+<details class="card">
+  <summary><strong>Add a book</strong></summary>
+  <form method="post" action="/m/reading/items" class="stack">
+    <input type="text" name="title" placeholder="Title" required>
+    <input type="text" name="author" placeholder="Author">
+    <div class="formgrid">
+      <input type="number" name="total_pages" min="1" placeholder="Total pages">
+      <select name="status" aria-label="Status">
+        <option value="want"{% if view == "want" %} selected{% endif %}>Reading list</option>
+        <option value="reading"{% if view == "reading" %} selected{% endif %}>Reading now</option>
+        <option value="done"{% if view == "done" %} selected{% endif %}>Already read</option>
+      </select>
+    </div>
+    <input type="text" name="tags" placeholder="Tags, comma separated">
+    <button type="submit">Add book</button>
+  </form>
+</details>
+{% endif %}
+{% endblock %}

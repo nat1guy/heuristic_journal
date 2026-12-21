@@ -1,0 +1,8 @@
+<div id="widget-reading">
+  <p class="headline">{{ summary.headline }}</p>
+  {% if summary.notes %}
+  <ul class="notes">{% for n in summary.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  {% endif %}
+  <div hx-get="/m/reading/quick-form?day={{ day }}" hx-trigger="load" hx-swap="outerHTML"></div>
+  <p class="muted"><a href="/m/reading/">Open reading list &rarr;</a></p>
+</div>

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }}{% endblock %}
+{% block content %}
+<p><a href="/m/reading/?view={{ 'articles' if item.kind == 'article' else item.status }}">&larr; Reading</a></p>
+<h1>{{ item.title }}</h1>
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+
+<p class="muted">
+  {% if item.author %}{{ item.author }} &middot; {% endif %}
+  {{ {"want": "Reading list", "reading": "Reading", "done": "Read"}[item.status] }}
+  {% if item.started_day %} &middot; started {{ item.started_day }}{% endif %}
+  {% if item.finished_day %} &middot; finished {{ item.finished_day }}{% endif %}
+  {% if item.url %} &middot; <a href="{{ item.url }}" rel="noopener noreferrer" target="_blank">link</a>{% endif %}
+</p>
+
+{% if tags %}
+<p class="chips">{% for t in tags %}<a class="chip" href="/m/reading/?view={{ 'articles' if item.kind == 'article' else 'reading' }}&tag={{ t|urlencode }}">{{ t }}</a>{% endfor %}</p>
+{% endif %}
+
+{% if item.kind == "book" and item.total_pages %}
+<p>
+  <progress value="{{ [stats.pages, item.total_pages]|min }}" max="{{ item.total_pages }}"></progress>
+  {{ "%g"|format(stats.pages) }} / {{ item.total_pages }} pages
+</p>
+{% elif stats.sessions %}
+<p>{{ "%g"|format(stats.pages) }} pages{% if item.kind == "article" %} (equivalent){% endif %} in {{ stats.sessions }} session{{ "s" if stats.sessions != 1 }}</p>
+{% endif %}
+
+{% if item.kind == "book" %}
+<div class="row">
+  {% for s in statuses if s != item.status %}
+  <form method="post" action="/m/reading/item/{{ item.id }}/status">
+    <input type="hidden" name="status" value="{{ s }}">
+    <button type="submit">{{ {"want": "Move to reading list", "reading": "Start reading", "done": "Mark finished"}[s] }}</button>
+  </form>
+  {% endfor %}
+</div>
+{% endif %}
+
+<section class="card">
+  <h2>Log a session</h2>
+  <form method="post" action="/m/reading/item/{{ item.id }}/sessions" class="stack">
+    <div class="formgrid">
+      <input type="number" name="pages" min="1" placeholder="Pages">
+      <input type="number" name="words" min="1" placeholder="Words">
+      <input type="number" name="minutes" min="1" placeholder="Minutes">
+    </div>
+    <input type="date" name="day" value="{{ today }}">
+    <input type="text" name="note" placeholder="Note (optional)">
+    <button type="submit">Log</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Sessions</h2>
+  {% if not sessions %}<p class="muted">None yet.</p>{% endif %}
+  <ul class="list">
+    {% for s in sessions %}
+    <li class="row">
+      <span>{{ s.day }}</span>
+      <span>
+        {% if s.pages %}{{ s.pages }} pp{% elif s.words %}{{ s.words }} words{% else %}{{ s.minutes }} min{% endif %}
+        {% if not s.pages %}<span class="muted">(&asymp; {{ "%g"|format(s.pages_equiv) }} pp)</span>{% endif %}
+      </span>
+      {% if s.note %}<span class="muted">{{ s.note }}</span>{% endif %}
+      <form method="post" action="/m/reading/session/{{ s.id }}/delete" class="push">
+        <button type="submit" class="subtle" aria-label="Delete session">&times;</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+<details class="card">
+  <summary><strong>Edit details</strong></summary>
+  <form method="post" action="/m/reading/item/{{ item.id }}/edit" class="stack">
+    <input type="text" name="title" value="{{ item.title }}" required>
+    <input type="text" name="author" value="{{ item.author or '' }}" placeholder="Author">
+    <input type="url" name="url" value="{{ item.url or '' }}" placeholder="Link">
+    <input type="number" name="total_pages" min="1" value="{{ item.total_pages or '' }}" placeholder="Total pages">
+    <input type="text" name="tags" value="{{ tags|join(', ') }}" placeholder="Tags, comma separated">
+    <button type="submit">Save</button>
+  </form>
+  <form method="post" action="/m/reading/item/{{ item.id }}/delete" class="stack"
+        onsubmit="return confirm('Delete this item and all its sessions?')">
+    <button type="submit" class="danger">Delete</button>
+  </form>
+</details>
+{% endblock %}
