@@ -53,3 +53,39 @@ class ReadingItemTag(SQLModel, table=True):
 
     item_id: int = Field(foreign_key="reading_item.id", primary_key=True)
     tag_id: int = Field(foreign_key="reading_tag.id", primary_key=True)
+
+
+class ReadingHcLink(SQLModel, table=True):
+    """Links a local item to its Hardcover library entry. A separate table so
+    existing databases need no migration."""
+
+    __tablename__ = "reading_hc_link"
+
+    item_id: int = Field(foreign_key="reading_item.id", primary_key=True)
+    hc_user_book_id: int = Field(unique=True, index=True)
+    hc_book_id: int | None = None
+    status_id: int = 0  # Hardcover status at the last sync
+    pages_synced: float = 0.0  # Hardcover progress already turned into sessions
+    synced_at: datetime = Field(default_factory=_now)
+
+
+class ReadingSyncState(SQLModel, table=True):
+    """Single row (id=1): outcome of the last Hardcover sync."""
+
+    __tablename__ = "reading_sync_state"
+
+    id: int = Field(default=1, primary_key=True)
+    attempted_at: datetime = Field(default_factory=_now)
+    ok: bool = False
+    message: str = ""
+
+
+class ReadingHcJournal(SQLModel, table=True):
+    """Hardcover journal entries already seen, so re-syncs never duplicate sessions.
+    session_id is empty for entries we skipped (unknown book, no pages, ...)."""
+
+    __tablename__ = "reading_hc_journal"
+
+    journal_id: int = Field(primary_key=True)
+    session_id: int | None = None
+    book_id: int | None = None
