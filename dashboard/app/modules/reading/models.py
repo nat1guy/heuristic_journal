@@ -89,3 +89,30 @@ class ReadingHcJournal(SQLModel, table=True):
     journal_id: int = Field(primary_key=True)
     session_id: int | None = None
     book_id: int | None = None
+
+
+class ReadingItemFormat(SQLModel, table=True):
+    """Audiobook flag and length. A side table so existing databases need no migration."""
+
+    __tablename__ = "reading_item_format"
+
+    item_id: int = Field(foreign_key="reading_item.id", primary_key=True)
+    audio: bool = False
+    total_minutes: int | None = None
+
+
+class ReadingHcPush(SQLModel, table=True):
+    """A hand-logged session that should be sent to Hardcover.
+    status: pending -> sent -> matched (the journal entry Hardcover wrote for it was
+    recognised, so it is not imported a second time); failed (retried on the next
+    sync) or skipped (nothing to send, e.g. the book is marked Read on Hardcover)."""
+
+    __tablename__ = "reading_hc_push"
+
+    session_id: int = Field(primary_key=True)
+    item_id: int = Field(index=True)
+    pages: int | None = None
+    seconds: int | None = None
+    status: str = Field(default="pending", index=True)
+    read_id: int | None = None
+    error: str | None = None

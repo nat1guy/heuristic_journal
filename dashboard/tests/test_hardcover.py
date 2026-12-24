@@ -51,6 +51,8 @@ class Fake:
     def __init__(self):
         self.library, self.lists, self.status, self.error = [], {}, 200, None
         self.journal = []  # progress_updated entries
+        self.push_book = None  # what the push query returns (a user_books row)
+        self.mutations = []
         self.requests = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -58,6 +60,32 @@ class Fake:
         self.requests.append(q)
         if self.status != 200:
             return httpx.Response(self.status, json=self.error or {})
+        if "mutation" in q:
+            self.mutations.append(q)
+            if "update_user_book_read(" in q:
+                field = (
+                    "progress_seconds" if "progress_seconds:" in q else "progress_pages"
+                )
+                new = int(re.search(field + r": (\d+)", q).group(1))
+                self.push_book["user_book_reads"][0][field] = new
+                return httpx.Response(
+                    200, json={"data": {"update_user_book_read": {"error": None}}}
+                )
+            if "update_user_book(" in q:
+                self.push_book["status_id"] = 2
+                self.push_book["user_book_reads"] = [
+                    {
+                        "id": 77,
+                        "progress_pages": None,
+                        "progress_seconds": None,
+                        "edition": None,
+                    }
+                ]
+                return httpx.Response(
+                    200, json={"data": {"update_user_book": {"error": None}}}
+                )
+        if "user_books(where: {id:" in q:
+            return httpx.Response(200, json={"data": {"user_books": [self.push_book]}})
         if "reading_journals(" in q:
             off = int(re.search(r"offset: (\d+)", q).group(1))
             rows = sorted(self.journal, key=lambda e: -e["id"])
@@ -327,7 +355,7 @@ def test_graphql_errors_surface(db, fake):
 
 def test_no_token_and_route(client, monkeypatch, fake):
     r = client.post("/m/reading/hardcover/sync")  # default test settings: no token
-    assert "No Hardcover token" in r.text and "Not connected" in r.text
+    assert "No Hardcover token" in r.text and "No token found" in r.text
     client.app.state.settings.hardcover_token = "tok"
     fake.library = [ub(1, 1, "Emma")]
     monkeypatch.setattr(hc, "build_client", lambda settings: fake.client())
@@ -345,3 +373,156 @@ def test_token_with_bearer_prefix_is_cleaned():
 
     c = hc.HardcoverClient("Bearer abc123 ", transport=httpx.MockTransport(handler))
     assert hc.fetch_user_id(c) == 1 and seen["auth"] == "Bearer abc123"
+
+
+# ---------- audiobooks ----------
+
+
+def audio_ub(id_, status, title="Audio", secs=36000, progress=None):
+    row = ub(id_, status, title, progress=None, pages=None)
+    row["edition"] = {"pages": None, "audio_seconds": secs}
+    row["book"]["pages"] = 320  # the print page count must not win
+    return row
+
+
+def test_audio_edition_is_detected_and_summarised(db, fake):
+    fake.library = [audio_ub(1, 2)]
+    fake.journal = [jr(5, 101, seconds_delta=2700, pages_delta=0)]
+    settings = Settings(db_path=":memory:", hardcover_token="tok", timezone="UTC")
+    hc_sync.run_sync(db, settings, client=fake.client(), today=TODAY)
+    item = db.get(ReadingItem, 1)
+    fmt = svc.get_formats(db, [1])[1]
+    assert fmt.audio and fmt.total_minutes == 600 and item.total_pages is None
+    s = svc.summary(db, date(2026, 1, 9))
+    assert s.values["audio_minutes"] == 45.0 and "45m listened" in s.headline
+
+
+def test_add_audiobook_by_hand_and_log_minutes(client, db):
+    client.post(
+        "/m/reading/items",
+        data={
+            "title": "Dune (audio)",
+            "status": "reading",
+            "audio": "1",
+            "hours": "21",
+            "length_minutes": "5",
+        },
+    )
+    fmt = svc.get_formats(db, [1])[1]
+    assert fmt.audio and fmt.total_minutes == 21 * 60 + 5
+    page = client.get("/m/reading/item/1")
+    assert (
+        "Minutes listened" in page.text
+        and 'name="pages"'
+        not in page.text.split("Log a session")[1].split("</form>")[0]
+    )
+    client.post(
+        "/m/reading/item/1/sessions", data={"minutes": "90", "day": "2026-01-05"}
+    )
+    s = svc.summary(db, date(2026, 1, 5))
+    assert s.values["audio_minutes"] == 90.0 and s.values["pages"] == 45.0  # 90 min / 2
+    assert "1h 30m / 21h 05m listened" in client.get("/m/reading/?view=reading").text
+    client.post(
+        "/m/reading/item/1/edit", data={"title": "Dune (audio)"}
+    )  # box unticked
+    assert svc.get_formats(db, [1]) == {}
+
+
+# ---------- pushing hand-logged sessions to Hardcover ----------
+
+
+def linked_book(db, fake, status=2, progress=30):
+    fake.library = [ub(1, status, progress=progress)]
+    sync(db, fake)
+    fake.push_book = {
+        "id": 1, "status_id": status, "book": {"pages": 400}, "edition": None,
+        "user_book_reads": [{"id": 1, "progress_pages": progress, "progress_seconds": None, "edition": None}]
+        if status == 2 else [],
+    }  # fmt: skip
+    return db.get(ReadingItem, 1)
+
+
+def log(db, item, pages=None, minutes=None, day=TODAY):
+    entry = svc.log_session(db, item, day=day, pages=pages, minutes=minutes)
+    hc_sync.queue_push(db, item, entry)
+    return entry
+
+
+def test_hand_logged_session_is_pushed_and_not_reimported(db, fake):
+    item = linked_book(db, fake)
+    entry = log(db, item, pages=10)
+    r = hc_sync.flush_pushes(db, SETTINGS, client=fake.client(), today=TODAY)
+    assert r.sent == 1 and r.message == "Sent to Hardcover."
+    assert "progress_pages: 40" in fake.mutations[-1]
+    # Hardcover now reports the journal entry it wrote for us
+    fake.journal = [jr(9, 101, 10, user_book_read_id=1)]
+    sync(db, fake)
+    assert [s.id for s in db.exec(select(ReadingSession)).all()] == [
+        entry.id
+    ]  # no duplicate
+    sync(db, fake)
+    assert len(db.exec(select(ReadingSession)).all()) == 1
+
+
+def test_push_clamps_to_book_length_and_skips_read_books(db, fake):
+    item = linked_book(db, fake, progress=395)
+    log(db, item, pages=50)
+    hc_sync.flush_pushes(db, SETTINGS, client=fake.client(), today=TODAY)
+    assert "progress_pages: 400" in fake.mutations[-1]
+
+    fake.push_book["status_id"] = 3
+    log(db, item, pages=5)
+    r = hc_sync.flush_pushes(db, SETTINGS, client=fake.client(), today=TODAY)
+    assert r.skipped == 1 and "marked Read" in r.message
+
+
+def test_push_to_want_to_read_book_starts_a_read(db, fake):
+    item = linked_book(db, fake, status=1)
+    log(db, item, pages=12)
+    hc_sync.flush_pushes(db, SETTINGS, client=fake.client(), today=TODAY)
+    assert (
+        "update_user_book(" in fake.mutations[0] and "status_id: 2" in fake.mutations[0]
+    )
+    assert "progress_pages: 12" in fake.mutations[1]
+
+
+def test_audiobook_minutes_are_pushed_as_seconds(db, fake):
+    fake.library = [audio_ub(1, 2)]
+    sync(db, fake)
+    fake.push_book = {
+        "id": 1, "status_id": 2, "book": {"pages": None}, "edition": {"audio_seconds": 36000},
+        "user_book_reads": [{"id": 1, "progress_pages": None, "progress_seconds": 600, "edition": None}],
+    }  # fmt: skip
+    log(db, db.get(ReadingItem, 1), minutes=30)
+    hc_sync.flush_pushes(db, SETTINGS, client=fake.client(), today=TODAY)
+    assert "progress_seconds: 2400" in fake.mutations[-1]
+
+
+def test_failed_push_is_kept_and_retried_on_next_sync(db, fake):
+    item = linked_book(db, fake)
+    log(db, item, pages=10)
+    fake.status = 500
+    r = hc_sync.flush_pushes(db, SETTINGS, client=fake.client(), today=TODAY)
+    assert r.failed == 1 and "Saved locally" in r.message
+    fake.status = 200
+    sync(db, fake)
+    assert "progress_pages: 40" in fake.mutations[-1]
+
+
+def test_nothing_is_queued_for_unlinked_books_or_when_token_missing(client, db):
+    client.post("/m/reading/items", data={"title": "Local only", "status": "reading"})
+    client.post("/m/reading/item/1/sessions", data={"pages": "5", "day": "2026-01-05"})
+    from app.modules.reading.models import ReadingHcPush
+
+    assert db.exec(select(ReadingHcPush)).all() == []
+
+
+def test_sync_button_always_visible(client, monkeypatch, fake):
+    assert "Sync now" in client.get("/m/reading/").text  # even with no token
+    page = client.get("/")
+    assert "Sync Hardcover" in page.text
+    client.app.state.settings.hardcover_token = "tok"
+    fake.library = [ub(1, 1, "Emma")]
+    monkeypatch.setattr(hc, "build_client", lambda settings: fake.client())
+    r = client.post("/m/reading/hardcover/sync-widget", data={"day": "2026-01-05"})
+    assert "Synced 1 books" in r.text and "Sync Hardcover" in r.text

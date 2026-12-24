@@ -30,7 +30,7 @@
 ## Hardcover sync (step 2b)
 - Lives in the Reading module: `hardcover.py` (client), `hc_sync.py` (rules), "Sync now" button on the Reading page,
   and `Module.sync` (new `SyncResult` type in `contract.py`). Token: `DASHBOARD_HARDCOVER_TOKEN` in `.env`
-  (create at hardcover.app/account/api with scopes read:me, read:library, read:lists, read:journal).
+  (create at hardcover.app/account/api with scopes read:me, read:library, read:lists, read:journal, write:library).
 - New tables only (`reading_hc_link`, `reading_sync_state`), so no migration is needed on an existing database.
 - Mapping: want/reading/read as-is; Paused -> reading + tag `paused`; Did Not Finish -> read + tag `dnf`; Ignored skipped.
   Hardcover lists -> tags (added, never removed). Same-title local books are linked, not duplicated.
@@ -43,6 +43,21 @@
 - `reading_hc_link.pages_synced` is now unused (kept so existing databases still work).
 - NOT yet verified against the live API (built from docs.hardcover.app + a mocked server). First real sync may
   reveal a field-name mismatch; the error text from Hardcover is shown in the "Last sync" line.
+
+## Audiobooks and push to Hardcover (step 2d)
+- Audiobooks: side table `reading_item_format` (audio flag + total minutes). Tracked in minutes; page-equivalent is
+  minutes / 2 (150 wpm). Hardcover editions with `audio_seconds` and no pages are detected on sync. New metric
+  `audio_minutes`; the day headline shows e.g. "45 pages (incl. 1h 30m listened)".
+- Push: sessions logged here (item page or dashboard card) for books linked to Hardcover are sent via
+  `update_user_book_read` (progress is cumulative: current + new, clamped to the book length, `action_at` = the session's
+  day). Needs the `write:library` scope. A Want-to-Read book is moved to Currently Reading first; books marked Read on
+  Hardcover are skipped. Not pushed: articles, unlinked books, words-only/minutes-only sessions of print books.
+- Dedupe: pushed sessions are stored in `reading_hc_push`; when the journal entry Hardcover writes for it shows up it is
+  matched (book, read id, pages/seconds) instead of imported again. Failed pushes retry on the next sync.
+- Sessions logged before this change are not backfilled to Hardcover.
+- Sync button is now always visible (Reading page card and dashboard card); with no token it explains what to do.
+- UNVERIFIED against the live API: the push query/mutations (`update_user_book_read`, `update_user_book`) and
+  `edition.audio_seconds`. Errors are shown in the message after logging a session.
 
 ## Known issues / gotchas
 - No login yet (planned step 7). Keep bound to 127.0.0.1 until then.

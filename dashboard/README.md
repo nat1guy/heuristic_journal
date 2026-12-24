@@ -32,7 +32,7 @@ Create `app/modules/<slug>/module.py` exposing a `module = Module(...)` object
 
 ## Hardcover (optional)
 
-1. Create a token at https://hardcover.app/account/api with the scopes `read:me`, `read:library`, `read:lists`, `read:journal`.
+1. Create a token at https://hardcover.app/account/api with the scopes `read:me`, `read:library`, `read:lists`, `read:journal`, `write:library` (the last one lets sessions you log here be sent to Hardcover).
 2. In the project folder (next to `requirements.txt`) create `.env` containing
    `DASHBOARD_HARDCOVER_TOKEN=...` and `DASHBOARD_TIMEZONE=America/New_York` (your IANA timezone), then restart.
 3. Reading page -> Hardcover -> Sync now. Keep the token private; never commit `.env`.

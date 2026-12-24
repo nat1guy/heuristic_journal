@@ -17,7 +17,12 @@
 <p class="chips">{% for t in tags %}<a class="chip" href="/m/reading/?view={{ 'articles' if item.kind == 'article' else 'reading' }}&tag={{ t|urlencode }}">{{ t }}</a>{% endfor %}</p>
 {% endif %}
 
-{% if item.kind == "book" and item.total_pages %}
+{% if fmt and fmt.audio %}
+<p>
+  {% if fmt.total_minutes %}<progress value="{{ [stats.minutes, fmt.total_minutes]|min }}" max="{{ fmt.total_minutes }}"></progress>{% endif %}
+  {{ dur(stats.minutes) }} listened{% if fmt.total_minutes %} of {{ dur(fmt.total_minutes) }}{% endif %}
+</p>
+{% elif item.kind == "book" and item.total_pages %}
 <p>
   <progress value="{{ [stats.pages, item.total_pages]|min }}" max="{{ item.total_pages }}"></progress>
   {{ "%g"|format(stats.pages) }} / {{ item.total_pages }} pages
@@ -40,11 +45,15 @@
 <section class="card">
   <h2>Log a session</h2>
   <form method="post" action="/m/reading/item/{{ item.id }}/sessions" class="stack">
+    {% if fmt and fmt.audio %}
+    <input type="number" name="minutes" min="1" placeholder="Minutes listened" required>
+    {% else %}
     <div class="formgrid">
       <input type="number" name="pages" min="1" placeholder="Pages">
       <input type="number" name="words" min="1" placeholder="Words">
       <input type="number" name="minutes" min="1" placeholder="Minutes">
     </div>
+    {% endif %}
     <input type="date" name="day" value="{{ today }}">
     <input type="text" name="note" placeholder="Note (optional)">
     <button type="submit">Log</button>
@@ -78,6 +87,13 @@
     <input type="text" name="author" value="{{ item.author or '' }}" placeholder="Author">
     <input type="url" name="url" value="{{ item.url or '' }}" placeholder="Link">
     <input type="number" name="total_pages" min="1" value="{{ item.total_pages or '' }}" placeholder="Total pages">
+    {% if item.kind == "book" %}
+    <label class="row"><input type="checkbox" name="audio" value="1"{% if fmt and fmt.audio %} checked{% endif %}> Audiobook (track in minutes)</label>
+    <div class="formgrid">
+      <input type="number" name="hours" min="0" value="{{ (fmt.total_minutes // 60) if fmt and fmt.total_minutes else '' }}" placeholder="Length: hours">
+      <input type="number" name="length_minutes" min="0" max="59" value="{{ (fmt.total_minutes % 60) if fmt and fmt.total_minutes else '' }}" placeholder="and minutes">
+    </div>
+    {% endif %}
     <input type="text" name="tags" value="{{ tags|join(', ') }}" placeholder="Tags, comma separated">
     <button type="submit">Save</button>
   </form>

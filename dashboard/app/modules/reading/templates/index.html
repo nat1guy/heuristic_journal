@@ -32,7 +32,9 @@
       {% if it.author %}<span class="muted">{{ it.author }}</span>{% endif %}
     </div>
     <div class="muted small">
-      {% if it.kind == "book" and it.total_pages and st %}
+      {% if fmts.get(it.id) and fmts[it.id].audio %}
+        {{ dur(st.minutes if st else 0) }}{% if fmts[it.id].total_minutes %} / {{ dur(fmts[it.id].total_minutes) }}{% endif %} listened
+      {% elif it.kind == "book" and it.total_pages and st %}
         {{ "%g"|format(st.pages) }} / {{ it.total_pages }} pp
       {% elif st %}
         {{ "%g"|format(st.pages) }} pp{% if it.kind == "article" %} equiv.{% endif %}
@@ -78,9 +80,27 @@
         <option value="done"{% if view == "done" %} selected{% endif %}>Already read</option>
       </select>
     </div>
+    <label class="row"><input type="checkbox" name="audio" value="1"> Audiobook (track in minutes)</label>
+    <div class="formgrid">
+      <input type="number" name="hours" min="0" placeholder="Length: hours">
+      <input type="number" name="length_minutes" min="0" max="59" placeholder="and minutes">
+    </div>
     <input type="text" name="tags" placeholder="Tags, comma separated">
     <button type="submit">Add book</button>
   </form>
 </details>
 {% endif %}
+
+<section class="card">
+  <h2>Hardcover</h2>
+  <form method="post" action="/m/reading/hardcover/sync"><button type="submit">Sync now</button></form>
+  {% if hc.configured %}
+  <p class="muted small">Token found. Books, progress and tags come from Hardcover; sessions you log here for linked books are sent back.</p>
+  {% else %}
+  <p class="muted small">No token found. Put <code>DASHBOARD_HARDCOVER_TOKEN=...</code> on its own line in <code>.env</code> (no leading <code>#</code>) and restart.</p>
+  {% endif %}
+  {% if hc.state %}
+  <p class="muted small">Last sync {{ hc.state.attempted_at.strftime("%Y-%m-%d %H:%M") }} UTC: {{ hc.state.message }}</p>
+  {% endif %}
+</section>
 {% endblock %}

@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlmodel import Session
 
 from app.db import get_session
+from app.modules.reading import hc_sync
 from app.modules.reading import service as svc
 from app.modules.reading.models import ReadingItem, ReadingSession
 from app.timeutil import parse_day, today_local
@@ -46,6 +47,16 @@ def _render(request: Request, name: str, ctx: dict):
     return request.app.state.templates.TemplateResponse(request, f"reading/{name}", ctx)
 
 
+def _after_log(
+    request: Request, session: Session, item: ReadingItem, entry: ReadingSession
+) -> str:
+    """Queue the session for Hardcover and try to send it now. Returns a short message."""
+    hc_sync.queue_push(session, item, entry)
+    return hc_sync.flush_pushes(
+        session, request.app.state.settings, today=_today(request)
+    ).message
+
+
 # ---------- pages ----------
 
 
@@ -70,9 +81,12 @@ def index(
         {
             "view": view, "views": VIEWS, "tag": tag, "msg": msg,
             "items": items, "tags": svc.tags_for(session, ids),
-            "stats": svc.item_stats(session, ids),
+            "stats": svc.item_stats(session, ids), "fmts": svc.get_formats(session, ids),
+            "dur": svc.fmt_duration,
             "all_tags": svc.tag_counts(session, kind),
             "counts": svc.view_counts(session), "today": _today(request),
+            "hc": {"configured": bool(request.app.state.settings.hardcover_token.strip()),
+                   "state": hc_sync.get_state(session)},
         },
     )  # fmt: skip
 
@@ -85,14 +99,14 @@ def item_page(
     session: Session = Depends(get_session),
 ):
     item = _item(session, item_id)
-    stats = svc.item_stats(session, [item.id]).get(
-        item.id, {"pages": 0.0, "sessions": 0, "last": None}
-    )
+    empty = {"pages": 0.0, "sessions": 0, "last": None, "minutes": 0}
     return _render(
         request,
         "item.html",
         {
-            "item": item, "msg": msg, "stats": stats,
+            "item": item, "msg": msg,
+            "stats": svc.item_stats(session, [item.id]).get(item.id, empty),
+            "fmt": svc.get_formats(session, [item.id]).get(item.id), "dur": svc.fmt_duration,
             "tags": svc.tags_for(session, [item.id])[item.id],
             "sessions": svc.sessions_for(session, item.id),
             "statuses": svc.STATUSES, "today": _today(request),
@@ -111,6 +125,9 @@ def add_book(
     total_pages: str = Form(""),
     status: str = Form("want"),
     tags: str = Form(""),
+    audio: str = Form(""),
+    hours: str = Form(""),
+    length_minutes: str = Form(""),
     session: Session = Depends(get_session),
 ):
     title = title.strip()
@@ -122,6 +139,13 @@ def add_book(
         status=status if status in svc.STATUSES else "want",
         tags=svc.normalize_tags(tags),
     )  # fmt: skip
+    if audio:
+        svc.set_format(
+            session,
+            item.id,
+            audio=True,
+            total_minutes=svc.to_minutes(hours, length_minutes),
+        )
     return _back(f"{BASE}/item/{item.id}")
 
 
@@ -165,6 +189,9 @@ def edit_item(
     url: str = Form(""),
     total_pages: str = Form(""),
     tags: str = Form(""),
+    audio: str = Form(""),
+    hours: str = Form(""),
+    length_minutes: str = Form(""),
     session: Session = Depends(get_session),
 ):
     item = _item(session, item_id)
@@ -177,6 +204,13 @@ def edit_item(
     session.add(item)
     session.commit()
     svc.set_tags(session, item.id, svc.normalize_tags(tags))
+    if item.kind == "book":
+        svc.set_format(
+            session,
+            item.id,
+            audio=bool(audio),
+            total_minutes=svc.to_minutes(hours, length_minutes),
+        )
     return _back(f"{BASE}/item/{item_id}", "Saved.")
 
 
@@ -206,13 +240,15 @@ def add_session(
 ):
     item = _item(session, item_id)
     try:
-        svc.log_session(
+        entry = svc.log_session(
             session, item, day=_day(request, day), pages=svc.to_int(pages),
             words=svc.to_int(words), minutes=svc.to_int(minutes), note=note,
         )  # fmt: skip
     except ValueError as e:
         return _back(f"{BASE}/item/{item_id}", str(e))
-    return _back(f"{BASE}/item/{item_id}")
+    return _back(
+        f"{BASE}/item/{item_id}", _after_log(request, session, item, entry) or None
+    )
 
 
 # ---------- delete ----------
@@ -235,13 +271,32 @@ def remove_item(item_id: int, session: Session = Depends(get_session)):
     return _back(f"{BASE}/")
 
 
+# ---------- Hardcover ----------
+
+
+@router.post("/hardcover/sync")
+def hardcover_sync(request: Request, session: Session = Depends(get_session)):
+    result = hc_sync.run_sync(session, request.app.state.settings)
+    return _back(f"{BASE}/", result.message)
+
+
 # ---------- dashboard widget (htmx) ----------
 
 
-def _widget(request: Request, session: Session, day: date):
+def _widget(request: Request, session: Session, day: date, msg: str | None = None):
     return _render(
-        request, "widget.html", {"summary": svc.summary(session, day), "day": day}
+        request,
+        "widget.html",
+        {"summary": svc.summary(session, day), "day": day, "msg": msg},
     )
+
+
+@router.post("/hardcover/sync-widget", response_class=HTMLResponse)
+def hardcover_sync_widget(
+    request: Request, day: str = Form(""), session: Session = Depends(get_session)
+):
+    result = hc_sync.run_sync(session, request.app.state.settings)
+    return _widget(request, session, _day(request, day), result.message)
 
 
 @router.get("/quick-form", response_class=HTMLResponse)
@@ -249,8 +304,15 @@ def quick_form(
     request: Request, day: str = "", session: Session = Depends(get_session)
 ):
     books = svc.list_items(session, kind="book", status="reading")
+    fmts = svc.get_formats(session, [b.id for b in books])
     return _render(
-        request, "_quick_form.html", {"books": books, "day": _day(request, day)}
+        request,
+        "_quick_form.html",
+        {
+            "books": books,
+            "audio_ids": {i for i, f in fmts.items() if f.audio},
+            "day": _day(request, day),
+        },
     )
 
 
@@ -259,11 +321,20 @@ def quick_log(
     request: Request,
     item_id: int = Form(...),
     pages: str = Form(""),
+    minutes: str = Form(""),
     day: str = Form(""),
     session: Session = Depends(get_session),
 ):
     when = _day(request, day)
     item = session.get(ReadingItem, item_id)
-    if item is not None and svc.to_int(pages):
-        svc.log_session(session, item, day=when, pages=svc.to_int(pages))
-    return _widget(request, session, when)
+    msg = None
+    if item is not None and (svc.to_int(pages) or svc.to_int(minutes)):
+        entry = svc.log_session(
+            session,
+            item,
+            day=when,
+            pages=svc.to_int(pages),
+            minutes=svc.to_int(minutes),
+        )
+        msg = _after_log(request, session, item, entry) or None
+    return _widget(request, session, when, msg)

@@ -2,9 +2,10 @@
 <form class="inline" hx-post="/m/reading/quick-log" hx-target="#widget-reading" hx-swap="outerHTML">
   <input type="hidden" name="day" value="{{ day }}">
   <select name="item_id" aria-label="Book">
-    {% for b in books %}<option value="{{ b.id }}">{{ b.title }}</option>{% endfor %}
+    {% for b in books %}<option value="{{ b.id }}">{{ b.title }}{% if b.id in audio_ids %} (audio){% endif %}</option>{% endfor %}
   </select>
-  <input type="number" name="pages" min="1" placeholder="pages" aria-label="Pages" required>
+  <input type="number" name="pages" min="1" placeholder="pages" aria-label="Pages">
+  <input type="number" name="minutes" min="1" placeholder="min" aria-label="Minutes (audiobooks)">
   <button type="submit">Log</button>
 </form>
 {% else %}

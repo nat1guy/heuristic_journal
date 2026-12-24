@@ -1,8 +1,15 @@
 <div id="widget-reading">
+  {% if msg %}<p class="notice small">{{ msg }}</p>{% endif %}
   <p class="headline">{{ summary.headline }}</p>
   {% if summary.notes %}
   <ul class="notes">{% for n in summary.notes %}<li>{{ n }}</li>{% endfor %}</ul>
   {% endif %}
   <div hx-get="/m/reading/quick-form?day={{ day }}" hx-trigger="load" hx-swap="outerHTML"></div>
-  <p class="muted"><a href="/m/reading/">Open reading list &rarr;</a></p>
+  <div class="row">
+    <a href="/m/reading/">Open reading list &rarr;</a>
+    <form class="push" hx-post="/m/reading/hardcover/sync-widget" hx-target="#widget-reading" hx-swap="outerHTML">
+      <input type="hidden" name="day" value="{{ day }}">
+      <button type="submit" class="subtle">Sync Hardcover</button>
+    </form>
+  </div>
 </div>

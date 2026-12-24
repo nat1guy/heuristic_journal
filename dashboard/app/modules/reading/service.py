@@ -8,6 +8,7 @@ from sqlmodel import Session, col, delete, func, select
 from app.contract import DaySummary
 from app.modules.reading.models import (
     ReadingItem,
+    ReadingItemFormat,
     ReadingItemTag,
     ReadingSession,
     ReadingTag,
@@ -54,14 +55,66 @@ def clean_url(value: str | None) -> str | None:
     return value if urlparse(value).scheme in ("http", "https") else None
 
 
+def clean_tag(name: str) -> str:
+    """'  #Sci-Fi ' -> 'sci-fi' (single tag, commas are not special here)."""
+    return " ".join(name.replace("#", " ").split()).lower()[:40]
+
+
 def normalize_tags(raw: str) -> list[str]:
     """'Sci-Fi, #history,  sci-fi' -> ['sci-fi', 'history']"""
     out: list[str] = []
     for part in raw.split(","):
-        tag = " ".join(part.replace("#", " ").split()).lower()[:40]
+        tag = clean_tag(part)
         if tag and tag not in out:
             out.append(tag)
     return out
+
+
+# ---------- audiobooks ----------
+
+
+def to_minutes(hours: str | None, minutes: str | None) -> int | None:
+    """Form fields 'hours' and 'minutes' -> total minutes (None when both are blank)."""
+
+    def num(v: str | None) -> int:
+        try:
+            return max(0, int((v or "").strip()))
+        except ValueError:
+            return 0
+
+    total = num(hours) * 60 + num(minutes)
+    return total or None
+
+
+def fmt_duration(minutes: float | None) -> str:
+    """135 -> '2h 15m', 45 -> '45m'."""
+    m = round(minutes or 0)
+    h, m = divmod(m, 60)
+    return f"{h}h {m:02d}m" if h else f"{m}m"
+
+
+def get_formats(session: Session, item_ids: list[int]) -> dict[int, ReadingItemFormat]:
+    if not item_ids:
+        return {}
+    rows = session.exec(
+        select(ReadingItemFormat).where(col(ReadingItemFormat.item_id).in_(item_ids))
+    ).all()
+    return {r.item_id: r for r in rows}
+
+
+def set_format(
+    session: Session, item_id: int, *, audio: bool, total_minutes: int | None
+) -> None:
+    row = session.get(ReadingItemFormat, item_id)
+    if not audio:
+        if row:
+            session.delete(row)
+            session.commit()
+        return
+    row = row or ReadingItemFormat(item_id=item_id)
+    row.audio, row.total_minutes = True, total_minutes
+    session.add(row)
+    session.commit()
 
 
 # ---------- tags ----------
@@ -194,7 +247,7 @@ def view_counts(session: Session) -> dict[str, int]:
 
 
 def item_stats(session: Session, item_ids: list[int]) -> dict[int, dict]:
-    """{item_id: {"pages": total page-equivalents, "sessions": n, "last": 'YYYY-MM-DD'}}"""
+    """{item_id: {"pages": page-equivalents, "minutes": minutes logged, "sessions": n, "last": day}}"""
     if not item_ids:
         return {}
     rows = session.exec(
@@ -203,12 +256,14 @@ def item_stats(session: Session, item_ids: list[int]) -> dict[int, dict]:
             func.sum(ReadingSession.pages_equiv),
             func.count(),
             func.max(ReadingSession.day),
+            func.sum(ReadingSession.minutes),
         )
         .where(col(ReadingSession.item_id).in_(item_ids))
         .group_by(ReadingSession.item_id)
     ).all()
     return {
-        i: {"pages": p or 0.0, "sessions": n, "last": last} for i, p, n, last in rows
+        i: {"pages": p or 0.0, "sessions": n, "last": last, "minutes": m or 0}
+        for i, p, n, last, m in rows
     }
 
 
@@ -263,8 +318,14 @@ def summary(session: Session, day: date) -> DaySummary:
         .where(ReadingSession.day == d)
         .order_by(col(ReadingSession.created_at))
     ).all()
+    formats = get_formats(session, list({i.id for _, i in rows}))
+
+    def is_audio(item: ReadingItem) -> bool:
+        return item.id in formats and formats[item.id].audio
+
     pages = sum(s.pages_equiv for s, _ in rows)
     minutes = sum(s.minutes or 0 for s, _ in rows)
+    audio_minutes = sum(s.minutes or 0 for s, i in rows if is_audio(i))
     articles = len({i.id for _, i in rows if i.kind == "article"})
     finished = session.exec(
         select(func.count())
@@ -278,7 +339,10 @@ def summary(session: Session, day: date) -> DaySummary:
 
     parts = []
     if pages:
-        parts.append(f"{pages:g} pages")
+        text = f"{pages:g} pages"
+        if audio_minutes:
+            text += f" (incl. {fmt_duration(audio_minutes)} listened)"
+        parts.append(text)
     if articles:
         parts.append(f"{articles} article{'s' if articles != 1 else ''}")
     if finished:
@@ -286,7 +350,10 @@ def summary(session: Session, day: date) -> DaySummary:
 
     notes = []
     for s, i in rows[-5:]:
-        label = f"{s.pages_equiv:g} pp" + (" equiv." if i.kind == "article" else "")
+        if is_audio(i):
+            label = fmt_duration(s.minutes or 0)
+        else:
+            label = f"{s.pages_equiv:g} pp" + (" equiv." if i.kind == "article" else "")
         notes.append(f"{i.title}: {label}")
 
     return DaySummary(
@@ -294,6 +361,7 @@ def summary(session: Session, day: date) -> DaySummary:
         values={
             "pages": float(pages),
             "minutes": float(minutes),
+            "audio_minutes": float(audio_minutes),
             "sessions": float(len(rows)),
             "articles": float(articles),
             "books_finished": float(finished),
