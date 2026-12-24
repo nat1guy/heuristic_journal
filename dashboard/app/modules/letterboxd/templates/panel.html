@@ -1,0 +1,5 @@
+<div>
+  <p class="muted">{{ week }} in the last 7 days, {{ month }} this month</p>
+  {% if latest %}<ul class="notes">{% for f in latest %}<li>{{ f.day }}: {{ f.title }}{% if f.rating %} ({{ "%g"|format(f.rating) }}/5){% endif %}</li>{% endfor %}</ul>{% endif %}
+  {% if state %}<p class="{{ 'muted' if state.ok else 'error' }}">{{ state.message }} ({{ state.day }})</p>{% endif %}
+</div>

@@ -21,10 +21,12 @@ class DaySummary:
     values: dict[str, float]  # {"pages": 42}: feeds goals and charts
     notes: list[str] = field(default_factory=list)  # short qualitative lines
 
+
 @dataclass
 class SyncResult:
     ok: bool
-    message: str  # one line, shown to the user
+    message: str  # one line shown to the user
+
 
 @dataclass
 class Module:

@@ -15,5 +15,4 @@ class Settings(BaseSettings):
     db_path: str = str(BASE_DIR / "data" / "dashboard.db")
     # IANA name like "America/New_York". Empty means the machine's local timezone.
     timezone: str = ""
-    # Hardcover personal access token (hardcover.app/account/api). Keep it in .env only.
-    hardcover_token: str = ""
+    letterboxd_username: str = ""

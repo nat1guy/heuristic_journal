@@ -1,0 +1,9 @@
+<div id="widget-letterboxd">
+  <p class="headline">{{ summary.headline }}</p>
+  {% if summary.notes %}<ul class="notes">{% for n in summary.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  <div hx-get="/m/letterboxd/panel?day={{ day }}" hx-trigger="load" hx-swap="outerHTML"></div>
+  <form class="inline" hx-post="/m/letterboxd/sync?day={{ day }}" hx-target="#widget-letterboxd" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <button type="submit">Sync now</button>
+  </form>
+  <p class="muted"><a href="/m/letterboxd/">All films &rarr;</a></p>
+</div>

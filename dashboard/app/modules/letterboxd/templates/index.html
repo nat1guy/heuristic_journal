@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Letterboxd{% endblock %}
+{% block content %}
+<h1>Letterboxd</h1>
+{% if msg %}<p class="notice">{{ msg }}</p>{% endif %}
+<form method="post" action="/m/letterboxd/sync"><button>Sync now</button></form>
+<form class="inline" method="post" action="/m/letterboxd/import" enctype="multipart/form-data">
+  <input type="file" name="file" accept=".csv,.rss,.xml" required><button>Import</button>
+</form>
+{% if dist %}<p class="muted">Ratings: {% for r, n in dist %}{{ "%g"|format(r) }}★ × {{ n }}{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+{% for f in films %}
+<section class="card">
+  <h2><a href="{{ f.letterboxd_url }}">{{ f.title }}</a> {{ f.year or "" }}</h2>
+  <p class="muted">{{ f.day }}{% if f.rating %} · {{ "%g"|format(f.rating) }}/5{% endif %}{% if f.liked %} · ♥{% endif %}{% if f.rewatch %} · rewatch{% endif %}{% for t in tags.get(f.id, []) %} · #{{ t }}{% endfor %}</p>
+  {% if f.review_text and f.spoilers %}<details><summary>Review (spoilers)</summary><p>{{ f.review_text }}</p></details>
+  {% elif f.review_text %}<p>{{ f.review_text }}</p>{% endif %}
+</section>
+{% else %}<p class="muted">No films yet. Press Sync now.</p>{% endfor %}
+{% endblock %}
